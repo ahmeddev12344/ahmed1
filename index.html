@@ -661,6 +661,7 @@
     margin: 0;
   }
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 </head>
 <body>
 
@@ -668,7 +669,7 @@
   <div class="header-row">
     <div class="brand">
       <h1>📄 الأداة الاحترافية لتجميع الصور والهويات A4 (V5)</h1>
-      <p>مع ميزة القص والتحديد المضبوط على القياسات عند التصوير أو التحميل • صور فقط عند الطباعة</p>
+      <p>مع القص والتحديد المضبوط • زر حفظ PDF مباشر ومستقل عن الطباعة • صور فقط بدون نصوص</p>
     </div>
     <div class="actions">
       <label class="btn btn-primary" for="fileInput">🖼️ تحميل صور</label>
@@ -677,7 +678,8 @@
       <label class="btn btn-purple" for="cameraInput">📷 التقاط صورة (مع تحديد القياس)</label>
       <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden onchange="handleFiles(this.files, true)">
 
-      <button class="btn btn-success" onclick="window.print()">🖨️ طباعة / حفظ PDF</button>
+      <button class="btn btn-success" onclick="downloadDirectPDF()" id="pdfBtn">📥 حفظ PDF مباشرة</button>
+      <button class="btn btn-outline" onclick="window.print()">🖨️ طباعة</button>
       <button class="btn btn-outline" onclick="sortByName()">🔢 ترتيب بالاسم</button>
       <button class="btn btn-danger" onclick="clearAll()">🗑️ مسح الكل</button>
     </div>
@@ -1384,6 +1386,212 @@
     }
 
     applyResponsiveScale();
+  }
+
+
+  // ===== حفظ ملف PDF مباشرة بدون نافذة الطباعة (صور فقط) =====
+  function applyCanvasFilter(filterMode) {
+    if (filterMode === 'bw') return 'grayscale(100%) contrast(155%) brightness(108%)';
+    if (filterMode === 'gray') return 'grayscale(100%) contrast(115%)';
+    if (filterMode === 'bright') return 'contrast(120%) brightness(112%)';
+    return 'none';
+  }
+
+  function loadHtmlImage(src) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = src;
+    });
+  }
+
+  async function downloadDirectPDF() {
+    if (!images.length) {
+      alert('يرجى إضافة صور أولاً قبل حفظ ملف PDF.');
+      return;
+    }
+
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+      alert('مكتبة إنشاء PDF قيد التحميل أو غير متوفرة حالياً (تأكد من الاتصال بالإنترنت)، سيتم فتح نافذة الطباعة كبديل.');
+      window.print();
+      return;
+    }
+
+    const pdfBtn = document.getElementById('pdfBtn');
+    const origText = pdfBtn ? pdfBtn.textContent : '';
+    if (pdfBtn) {
+      pdfBtn.disabled = true;
+      pdfBtn.textContent = '⏳ جاري إنشاء PDF...';
+    }
+
+    try {
+      const layoutVal = document.getElementById('layoutSelect').value;
+      const orient = document.getElementById('orientSelect').value; // 'portrait' | 'landscape'
+      const fit = document.getElementById('fitSelect').value; // 'contain' | 'cover'
+      const filterMode = document.getElementById('filterSelect').value;
+      const gapMm = Math.max(0, Number(document.getElementById('gapInput').value) || 0);
+      const marginMm = Math.max(0, Number(document.getElementById('marginInput').value) || 0);
+      const showBorder = document.getElementById('borderCheck').checked;
+
+      const pageW = orient === 'portrait' ? 210 : 297;
+      const pageH = orient === 'portrait' ? 297 : 210;
+
+      // دقة عالية للرسم (حوالي 200 DPI)
+      const pxPerMm = 8;
+      const canvasW = Math.round(pageW * pxPerMm);
+      const canvasH = Math.round(pageH * pxPerMm);
+
+      let perPage = 9;
+      let isExactMode = false;
+      let cols = 3, rows = 3;
+      let cellW_mm = 0, cellH_mm = 0;
+
+      if (layoutVal === 'id-old') {
+        isExactMode = true; cellW_mm = 75; cellH_mm = 105;
+        perPage = orient === 'portrait' ? 4 : 6;
+      } else if (layoutVal === 'id-national') {
+        isExactMode = true; cellW_mm = 85.6; cellH_mm = 54;
+        perPage = orient === 'portrait' ? 8 : 9;
+      } else if (layoutVal === 'photo-35') {
+        isExactMode = true; cellW_mm = 35; cellH_mm = 45;
+        perPage = orient === 'portrait' ? 25 : 24;
+      } else if (layoutVal === 'photo-46') {
+        isExactMode = true; cellW_mm = 40; cellH_mm = 60;
+        perPage = orient === 'portrait' ? 16 : 18;
+      } else {
+        [cols, rows] = layoutVal.split('x').map(Number);
+        perPage = cols * rows;
+      }
+
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({
+        orientation: orient,
+        unit: 'mm',
+        format: 'a4',
+        compress: true
+      });
+
+      const totalPages = Math.ceil(images.length / perPage);
+      const cssFilter = applyCanvasFilter(filterMode);
+
+      const pageCanvas = document.createElement('canvas');
+      pageCanvas.width = canvasW;
+      pageCanvas.height = canvasH;
+      const ctx = pageCanvas.getContext('2d');
+
+      for (let p = 0; p < totalPages; p++) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvasW, canvasH);
+
+        const slice = images.slice(p * perPage, (p + 1) * perPage);
+        const availW = pageW - 2 * marginMm;
+        const availH = pageH - 2 * marginMm;
+
+        if (!isExactMode) {
+          cellW_mm = (availW - gapMm * (cols - 1)) / cols;
+          cellH_mm = (availH - gapMm * (rows - 1)) / rows;
+        }
+
+        // حساب بداية الشبكة للوضع الرسمي (متوسط)
+        let exactCols = 1;
+        if (isExactMode) {
+          exactCols = Math.max(1, Math.floor((availW + gapMm) / (cellW_mm + gapMm)));
+        }
+
+        for (let idx = 0; idx < slice.length; idx++) {
+          const item = slice[idx];
+          const img = await loadHtmlImage(item.src);
+
+          let x_mm, y_mm;
+          if (!isExactMode) {
+            const c = idx % cols;
+            const r = Math.floor(idx / cols);
+            x_mm = marginMm + c * (cellW_mm + gapMm);
+            y_mm = marginMm + r * (cellH_mm + gapMm);
+          } else {
+            const c = idx % exactCols;
+            const r = Math.floor(idx / exactCols);
+            const rowCount = Math.min(exactCols, slice.length - r * exactCols);
+            const rowTotalW = rowCount * cellW_mm + (rowCount - 1) * gapMm;
+            const startX = marginMm + (availW - rowTotalW) / 2;
+            x_mm = startX + c * (cellW_mm + gapMm);
+            y_mm = marginMm + r * (cellH_mm + gapMm);
+          }
+
+          const x = x_mm * pxPerMm;
+          const y = y_mm * pxPerMm;
+          const w = cellW_mm * pxPerMm;
+          const h = cellH_mm * pxPerMm;
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x, y, w, h);
+          ctx.clip();
+
+          // رسم الصورة مع مراعاة التدوير والفلتر والملاءمة
+          ctx.filter = cssFilter;
+          ctx.translate(x + w / 2, y + h / 2);
+          const rotRad = ((item.rotate || 0) * Math.PI) / 180;
+          ctx.rotate(rotRad);
+
+          const isRotated90 = ((item.rotate || 0) % 180) !== 0;
+          const targetW = isRotated90 ? h : w;
+          const targetH = isRotated90 ? w : h;
+
+          const imgAspect = img.naturalWidth / img.naturalHeight;
+          const boxAspect = targetW / targetH;
+
+          let drawW, drawH;
+          if (fit === 'cover') {
+            if (imgAspect > boxAspect) {
+              drawH = targetH;
+              drawW = targetH * imgAspect;
+            } else {
+              drawW = targetW;
+              drawH = targetW / imgAspect;
+            }
+          } else {
+            // contain
+            if (imgAspect > boxAspect) {
+              drawW = targetW;
+              drawH = targetW / imgAspect;
+            } else {
+              drawH = targetH;
+              drawW = targetH * imgAspect;
+            }
+          }
+
+          ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+          ctx.restore();
+
+          if (showBorder) {
+            ctx.save();
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = Math.max(1, pxPerMm * 0.25);
+            ctx.setLineDash([pxPerMm * 1.5, pxPerMm * 1.2]);
+            ctx.strokeRect(x, y, w, h);
+            ctx.restore();
+          }
+        }
+
+        const pageDataUrl = pageCanvas.toDataURL('image/jpeg', 0.92);
+        if (p > 0) doc.addPage('a4', orient);
+        doc.addImage(pageDataUrl, 'JPEG', 0, 0, pageW, pageH);
+      }
+
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+      doc.save(`images_a4_${stamp}.pdf`);
+    } catch (err) {
+      console.error(err);
+      alert('حدث خطأ أثناء إنشاء ملف PDF مباشرة. يمكنك استخدام زر الطباعة كبديل.');
+    } finally {
+      if (pdfBtn) {
+        pdfBtn.disabled = false;
+        pdfBtn.textContent = origText || '📥 حفظ PDF مباشرة';
+      }
+    }
   }
 
   loadSettings();
