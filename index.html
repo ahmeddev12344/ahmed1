@@ -1007,14 +1007,14 @@
   });
 
   function handleFiles(fileList, fromCamera) {
-    const files = Array.from(fileList).filter(f => f.type.startsWith('image/'));
+    const files = Array.from(fileList).filter(f => !f.type || f.type.startsWith('image/'));
     if (!files.length) return;
 
-    const autoCrop = document.getElementById('autoCropCheck').checked;
-    files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    const autoCrop = document.getElementById('autoCropCheck')?.checked ?? true;
+    files.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { numeric: true }));
 
-    // إذا تم التقاط صورة بالكاميرا ومفعّل خيار القص التلقائي، افتح نافذة التحديد مباشرة
-    if (fromCamera && autoCrop && files.length === 1) {
+    // فتح نافذة القص فوراً لأي صورة ملتقطة بالكاميرا (أو صورة واحدة مفعّل لها القص التلقائي)
+    if ((fromCamera || autoCrop) && files.length === 1) {
       const file = files[0];
       const reader = new FileReader();
       reader.onload = e => {
@@ -1027,7 +1027,7 @@
       reader.readAsDataURL(file);
     } else {
       let loaded = 0;
-      const enhanceMode = document.getElementById('autoEnhanceSelect').value;
+      const enhanceMode = document.getElementById('autoEnhanceSelect')?.value || 'smart';
       files.forEach(file => {
         const reader = new FileReader();
         reader.onload = async e => {
